@@ -2,6 +2,14 @@
 
 A self-hosted web dictionary for MDict (`.mdx` / `.mdd`) files. The backend is Python + FastAPI and the frontend is plain JavaScript modules with no build step, so it runs locally or in Docker on a NAS.
 
+![Looking up a word in several dictionaries at once](Image/Screenshot1.png)
+
+*Lookup: every dictionary is searched at once, with UK / US pronunciation and a jump list of the dictionaries that have the word.*
+
+![Sentence mode: words become buttons, selected words are looked up below](Image/Screenshot2.png)
+
+*Sentence mode: each word is a button. Selected words are looked up below and can be added to the word book together.*
+
 ## Features
 
 - **Search every dictionary at once**: all enabled dictionaries are searched together. Each one renders in its own Shadow DOM, so dictionary styles never clash.
