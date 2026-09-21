@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN" class="booting">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyDict</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232f5d62'/><text x='16' y='23' font-size='19' font-family='Georgia,serif' font-weight='700' text-anchor='middle' fill='white'>D</text></svg>">
+<link rel="stylesheet" href="/static/style.css">
+<script>
+  // apply per-browser preferences before first paint (no flash of the wrong theme / font)
+  (function () {
+    var r = document.documentElement;
+    try {
+      var p = JSON.parse(localStorage.getItem('mydict.prefs') || '{}');
+      if (p.theme === 'light' || p.theme === 'dark') r.dataset.theme = p.theme;
+      if (p.fontUrl) {
+        var s = document.createElement('style');
+        s.id = 'userFontFace';
+        s.textContent = '@font-face{font-family:"MyDictUI";src:url("' + p.fontUrl + '");font-display:swap}';
+        document.head.appendChild(s);
+        r.style.setProperty('--font', '"MyDictUI", var(--font-base)');
+      }
+    } catch (e) {}
+    // never stay invisible if the scripts fail to load
+    setTimeout(function () { r.classList.remove('booting'); }, 2500);
+  })();
+</script>
+<script type="module" src="/static/js/main.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/" data-i18n-title="nav.home">My<b>Dict</b></a>
+  <form class="search" id="searchForm" autocomplete="off" role="search">
+    <input id="q" type="search" data-i18n-ph="search.placeholder" spellcheck="false" autocapitalize="off" autocomplete="off">
+    <kbd class="kbd-hint" data-i18n-title="search.slashHint">/</kbd>
+    <ul id="suggest" class="suggest" role="listbox" hidden></ul>
+    <button type="submit" class="btn primary" data-i18n="search.button"></button>
+  </form>
+  <nav class="nav">
+    <a href="#/words" data-nav="words"><span data-i18n="nav.words"></span> <span id="wordCount" class="pill"></span></a>
+    <a href="#/settings" data-nav="settings" data-i18n="nav.settings"></a>
+  </nav>
+</header>
+
+<div class="groupbar" id="groupbar"></div>
+<div id="banner" class="banner" hidden></div>
+
+<main>
+  <!-- lookup -->
+  <section id="view-lookup" class="view">
+    <aside class="side" id="side">
+      <div class="side-block" id="jumpBlock" hidden>
+        <h4 data-i18n="side.results"></h4>
+        <ul id="jumpList" class="jump"></ul>
+      </div>
+      <div class="side-block">
+        <h4 data-i18n="side.recent"></h4>
+        <ul id="recentList" class="recent"></ul>
+      </div>
+    </aside>
+    <div class="results" id="results"></div>
+  </section>
+
+  <!-- sentence "big bang" -->
+  <section id="view-bang" class="view" hidden>
+    <div class="bang-head">
+      <h2 data-i18n="bang.title"></h2>
+      <span class="muted small" data-i18n="bang.help"></span>
+      <span class="spacer"></span>
+      <a href="javascript:void 0" id="bangWhole" class="small" data-i18n="bang.whole"></a>
+      <button class="btn" id="bangAi"></button>
+    </div>
+    <div id="bangTokens" class="tokens"></div>
+    <div id="bangTrans" class="bang-trans" hidden></div>
+    <div class="bang-bar">
+      <div id="bangChips" class="bang-chips"></div>
+      <div class="bang-actions">
+        <button class="btn small" id="bangReset" data-i18n="bang.reset"></button>
+        <button class="btn small" id="bangClear" data-i18n="bang.clear"></button>
+        <button class="btn primary" id="bangAdd" disabled data-i18n="bang.add"></button>
+      </div>
+    </div>
+    <div id="bangResults" class="results"></div>
+  </section>
+
+  <!-- word book -->
+  <section id="view-words" class="view" hidden>
+    <div class="toolbar">
+      <input id="wq" type="search" class="input" data-i18n-ph="words.filter">
+      <select id="wstatus" class="input">
+        <option value="all" data-i18n="words.fAll"></option>
+        <option value="pending" data-i18n="words.fPending"></option>
+        <option value="done" data-i18n="words.fDone"></option>
+      </select>
+      <select id="wsort" class="input">
+        <option value="recent" data-i18n="words.sRecent"></option>
+        <option value="count" data-i18n="words.sCount"></option>
+        <option value="first" data-i18n="words.sFirst"></option>
+        <option value="alpha" data-i18n="words.sAlpha"></option>
+      </select>
+      <span class="spacer"></span>
+      <span id="selInfo" class="muted"></span>
+      <button class="btn primary" id="btnPreview" disabled data-i18n="words.preview"></button>
+      <div class="more">
+        <button class="btn" id="btnMore" aria-haspopup="true" data-i18n="words.more"></button>
+        <div class="menu" id="moreMenu" hidden>
+          <button data-act="export" data-i18n="words.aExport"></button>
+          <button data-act="mark" data-i18n="words.aMark"></button>
+          <button data-act="unmark" data-i18n="words.aUnmark"></button>
+          <button data-act="delete" class="danger" data-i18n="words.aDelete"></button>
+        </div>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="wtable">
+        <thead><tr>
+          <th class="c-check"><input type="checkbox" id="checkAll" data-i18n-title="words.selectAll"></th>
+          <th data-i18n="words.hWord"></th>
+          <th class="c-num" data-i18n="words.hCount"></th>
+          <th class="c-time" data-i18n="words.hLast"></th>
+          <th class="c-dicts" data-i18n="words.hDicts"></th>
+          <th class="c-status">Anki</th>
+        </tr></thead>
+        <tbody id="wbody"></tbody>
+      </table>
+      <div id="wempty" class="empty" hidden></div>
+      <div class="loadmore"><button class="btn" id="btnLoadMore" hidden></button></div>
+    </div>
+  </section>
+
+  <!-- settings -->
+  <section id="view-settings" class="view" hidden>
+    <div class="settings">
+      <div class="panel">
+        <h3 data-i18n="ui.title"></h3>
+        <label class="row"><span data-i18n="ui.lang"></span> <select id="apLang" class="input"></select></label>
+        <label class="row"><span data-i18n="ui.theme"></span>
+          <select id="apTheme" class="input">
+            <option value="auto" data-i18n="ui.themeAuto"></option>
+            <option value="light" data-i18n="ui.themeLight"></option>
+            <option value="dark" data-i18n="ui.themeDark"></option>
+          </select>
+        </label>
+        <div class="row">
+          <label for="apFont" data-i18n="ui.font"></label>
+          <select id="apFont" class="input"></select>
+          <button class="btn small" id="btnFontsReload" data-i18n="ui.fontsReload"></button>
+        </div>
+        <p class="muted small" id="apFontHint"></p>
+        <label class="row"><span data-i18n="ui.size"></span> <select id="apSize" class="input"></select></label>
+        <label class="row"><input type="checkbox" id="apDictFont"> <span data-i18n="ui.dictFont"></span></label>
+        <label class="row"><input type="checkbox" id="apSelPopup"> <span data-i18n="ui.selPopup"></span></label>
+        <p class="muted small preview-text" data-i18n="ui.preview"></p>
+        <p class="muted small" data-i18n="ui.perBrowser"></p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3 data-i18n="dicts.title"></h3>
+          <button class="btn" id="btnRescan" data-i18n="dicts.rescan" data-i18n-title="dicts.rescanTitle"></button>
+        </div>
+        <p class="muted small"><span data-i18n="dicts.help"></span> <code id="dictDir"></code></p>
+        <ul id="dictList" class="dict-list"></ul>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3 data-i18n="groups.title"></h3>
+          <button class="btn" id="btnNewGroup" data-i18n="groups.newBtn"></button>
+        </div>
+        <p class="muted small" data-i18n="groups.help"></p>
+        <div id="groupEditor" class="group-editor" hidden></div>
+        <ul id="groupList" class="group-list"></ul>
+      </div>
+
+      <div class="panel">
+        <h3 data-i18n="query.title"></h3>
+        <label class="row"><input type="checkbox" data-set="prefer_lemma"> <span data-i18n="query.preferLemma"></span></label>
+        <label class="row"><input type="checkbox" data-set="record_history"> <span data-i18n="query.record"></span></label>
+        <label class="row"><span data-i18n="query.accent"></span>
+          <select data-set="pron_accent" class="input">
+            <option value="uk" data-i18n="query.uk"></option>
+            <option value="us" data-i18n="query.us"></option>
+          </select>
+        </label>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3 data-i18n="llm.title"></h3>
+          <button class="btn" id="btnLlmTest" data-i18n="llm.test"></button>
+        </div>
+        <p class="muted small" data-i18n="llm.help"></p>
+        <div class="form-grid">
+          <label><span data-i18n="llm.provider"></span>
+            <select class="input" data-llm="provider">
+              <option value="anthropic">Claude (Anthropic)</option>
+              <option value="openai" data-i18n="llm.openai"></option>
+            </select>
+          </label>
+          <label><span data-i18n="llm.model"></span><input class="input" data-llm="model" list="llmModels" spellcheck="false"><datalist id="llmModels"></datalist></label>
+          <label><span data-i18n="llm.url"></span><input class="input" data-llm="base_url" spellcheck="false"></label>
+          <label><span>API Key</span><input class="input" type="password" data-llm="api_key" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <label class="row"><input type="checkbox" data-llm="auto"> <span data-i18n="llm.auto"></span></label>
+        <p id="llmState" class="muted small" data-i18n="llm.keyNote"></p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Anki</h3>
+          <button class="btn" id="btnAnkiConnect" data-i18n="anki.connect"></button>
+        </div>
+        <p class="muted small" data-i18n-html="anki.help"></p>
+        <div class="form-grid">
+          <label><span data-i18n="anki.url"></span><input class="input" data-anki="url"></label>
+          <label><span data-i18n="anki.deck"></span><input class="input" data-anki="deck" list="deckOptions"><datalist id="deckOptions"></datalist></label>
+          <label><span data-i18n="anki.model"></span><select class="input" data-anki="model"></select></label>
+          <label><span data-i18n="anki.front"></span><select class="input" data-anki="front_field"></select></label>
+          <label><span data-i18n="anki.back"></span><select class="input" data-anki="back_field"></select></label>
+          <label><span data-i18n="anki.backDict"></span><select class="input" data-anki="back_dict"></select></label>
+          <label><span data-i18n="anki.tags"></span><input class="input" data-anki="tags" data-i18n-ph="anki.tagsPh"></label>
+        </div>
+        <label class="row"><input type="checkbox" data-anki="include_css"> <span data-i18n="anki.includeCss"></span></label>
+        <label class="row"><input type="checkbox" data-anki="include_audio"> <span data-i18n="anki.includeAudio"></span></label>
+        <p id="ankiState" class="muted small"></p>
+      </div>
+
+      <div class="panel">
+        <h3 data-i18n="about.title"></h3>
+        <p class="muted small" id="aboutInfo"></p>
+        <p class="muted small" data-i18n-html="about.shortcuts"></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="selPop" class="sel-pop" hidden><button id="selPopBtn" class="btn primary small"></button></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<dialog id="previewDlg" class="dlg">
+  <div class="dlg-head">
+    <h3><span data-i18n="anki.previewTitle"></span> <span id="pvCount" class="muted"></span></h3>
+    <button class="icon-btn" data-close data-i18n-title="btn.close">✕</button>
+  </div>
+  <div class="dlg-opts">
+    <label><span data-i18n="anki.backDict"></span> <select id="pvDict" class="input"></select></label>
+    <label><input type="checkbox" id="pvCss"> <span data-i18n="anki.pvCss"></span></label>
+    <label><input type="checkbox" id="pvAudio"> <span data-i18n="anki.pvAudio"></span></label>
+    <label><span data-i18n="anki.deck"></span> <input id="pvDeck" class="input" style="width:10em"></label>
+  </div>
+  <div class="dlg-body" id="pvBody"></div>
+  <div class="dlg-foot">
+    <span id="pvStatus" class="muted"></span>
+    <span class="spacer"></span>
+    <button class="btn" id="pvExport" data-i18n="anki.exportBtn"></button>
+    <button class="btn primary" id="pvSend" data-i18n="anki.send"></button>
+  </div>
+</dialog>
+</body>
+</html>

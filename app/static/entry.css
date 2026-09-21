@@ -1,0 +1,10 @@
+/* Base styles applied inside each dictionary's shadow root (dictionary CSS loads after this). */
+:host { display: block; color: #1f2328; font-size: 15px; line-height: 1.6; }
+.mdx-root { overflow-wrap: anywhere; }
+.mdx-root img { max-width: 100%; height: auto; }
+.mdx-root a[href^="sound://"] { cursor: pointer; }
+.mdx-root a[href^="sound://"] img { vertical-align: middle; }
+.mdx-root a[href^="entry://"], .mdx-root a[href^="bword://"] { cursor: pointer; }
+.mdx-sep { border: 0; border-top: 1px dashed #d6d3cc; margin: 14px 0; }
+.mdx-hl { background: #ffe58a; border-radius: 2px; }
+:host([data-dark]) img { filter: invert(1) hue-rotate(180deg); }

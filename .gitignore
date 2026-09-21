@@ -1,0 +1,5 @@
+data/
+Dict/
+Front/
+__pycache__/
+*.pyc

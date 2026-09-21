@@ -1,0 +1,10 @@
+# data and user content are mounted as volumes, never baked into the image
+Dict
+Front
+data
+.claude
+.git
+**/__pycache__
+**/*.pyc
+**/@eaDir
+run.bat

@@ -1,0 +1,25 @@
+services:
+  mydict:
+    build: .
+    image: mydict:latest
+    container_name: mydict
+    restart: unless-stopped
+    ports:
+      - "8000:8000"                # change the left number to use another port on the NAS
+    volumes:
+      - ./Dict:/dict:ro            # dictionaries (.mdx / .mdd), read-only
+      - ./Front:/fonts:ro          # web fonts (.ttf / .otf / .woff2), read-only
+      - ./data:/data               # word book, settings, indexes, audio cache  <- back this up
+    environment:
+      TZ: Asia/Shanghai
+      # optional password (browser login prompt); leave commented out for LAN-only use
+      # AUTH_USER: me
+      # AUTH_PASSWORD: change-me
+      # CACHE_MB: "96"             # memory for decompressed dictionary blocks
+    # run as the NAS user instead of root (the ./data folder must be writable by this uid:gid)
+    # user: "1026:100"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
