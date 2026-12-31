@@ -30,5 +30,9 @@ def anki_cards(body: CardsBody, svc: Svc):
 
 @router.post("/api/anki/export")
 def anki_export(body: CardsBody, svc: Svc):
-    fname, text = anki.export_text(_cards(body, svc))
-    return PlainTextResponse(text, headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    cards = _cards(body, svc)
+    fname, text = anki.export_text(cards)
+    return PlainTextResponse(text, headers={
+        "Content-Disposition": f'attachment; filename="{fname}"',
+        "X-Skipped-Words": str(sum(not card["back"] for card in cards)),
+    })

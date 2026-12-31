@@ -6,14 +6,19 @@ import { t } from './i18n.js';
 import { search } from './nav.js';
 import { prefs } from './prefs.js';
 import { groupParams, refreshStatus, state } from './state.js';
-import { $, api, debounce, esc } from './util.js';
+import { $, api, esc } from './util.js';
 
 let seq = 0;
+let activeQuery = '';
 let onHome = false;  // the home page is showing (its stats follow status updates)
 
 export async function show(word, record) {
   const my = ++seq;
   onHome = false;
+  activeQuery = word;
+  state.current = null;
+  $('#jumpBlock').hidden = true;
+  $('#jumpList').replaceChildren();
   $('#q').value = word;
   document.title = `${word} - MyDict`;
   const box = $('#results');
@@ -37,15 +42,23 @@ export async function show(word, record) {
   if (record && data.results.length) emit('words-changed');
 }
 
-export function home() {
+export function home(refresh = false) {
+  activeQuery = '';
   seq++;
   onHome = true;
   state.current = null;
   document.title = t('app.title');
-  $('#q').value = '';
+  if (!refresh) $('#q').value = '';
   $('#jumpBlock').hidden = true;
   const st = state.status?.stats || { words: 0, lookups: 0, exported: 0 };
   const ready = state.dicts.filter((d) => d.enabled && d.status === 'ready').length;
+  if (!ready) {
+    const reason = state.status?.loading ? 'banner.scanning' : !state.dicts.length ? 'home.noDicts'
+      : state.dicts.some((d) => d.enabled) ? 'home.unavailable' : 'home.disabled';
+    $('#results').innerHTML = `<div class="home"><h2>${esc(t('dicts.title'))}</h2><p>${esc(t(reason))}</p>
+      <a class="btn primary" href="#/settings">${esc(t('nav.settings'))}</a></div>`;
+    return;
+  }
   $('#results').innerHTML = `
     <div class="home">
       <h2>${esc(t('home.title'))}</h2>
@@ -78,8 +91,8 @@ function renderJump(data) {
     const li = document.createElement('li');
     li.innerHTML = `<a href="javascript:void 0"><span>${esc(r.name)}</span><span class="n">${r.entries.length}</span></a>`;
     li.firstChild.onclick = () => {
-      const card = document.getElementById('d-' + r.dict);
-      card?.classList.remove('collapsed');
+      const card = $('#results').querySelector('#d-' + r.dict);
+      if (card?.classList.contains('collapsed')) card.querySelector('.card-toggle').click();
       card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
     ul.appendChild(li);
@@ -104,7 +117,9 @@ export async function refreshRecent() {
 /* ---------------- search box & suggestions ---------------- */
 const sugg = { items: [], active: -1, seq: 0 };
 
-const fetchSuggest = debounce(async (text) => {
+let suggestTimer;
+
+async function fetchSuggest(text) {
   const my = ++sugg.seq;
   if (!text.trim()) { hideSuggest(); return; }
   let items;
@@ -113,7 +128,7 @@ const fetchSuggest = debounce(async (text) => {
   sugg.items = items;
   sugg.active = -1;
   renderSuggest(text);
-}, 90);
+}
 
 function renderSuggest(text) {
   const ul = $('#suggest');
@@ -122,12 +137,21 @@ function renderSuggest(text) {
   ul.innerHTML = sugg.items.map((w, i) => {
     const head = w.slice(0, n), rest = w.slice(n);
     const same = head.toLowerCase() === text.trim().toLowerCase();
-    return `<li role="option" data-i="${i}" class="${i === sugg.active ? 'active' : ''}">${same ? `<mark>${esc(head)}</mark>${esc(rest)}` : esc(w)}</li>`;
+    return `<li role="option" id="opt-${i}" aria-selected="${i === sugg.active}" data-i="${i}" class="${i === sugg.active ? 'active' : ''}">${same ? `<mark>${esc(head)}</mark>${esc(rest)}` : esc(w)}</li>`;
   }).join('');
   ul.hidden = false;
+  const q = $('#q');
+  q.setAttribute('aria-expanded', 'true');
+  if (sugg.active >= 0) {
+    q.setAttribute('aria-activedescendant', 'opt-' + sugg.active);
+    ul.children[sugg.active].scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function hideSuggest() {
+  clearTimeout(suggestTimer);
+  $('#q').setAttribute('aria-expanded', 'false');
+  $('#q').removeAttribute('aria-activedescendant');
   sugg.seq++;
   sugg.items = [];
   sugg.active = -1;
@@ -140,13 +164,17 @@ function setupSearchBox() {
     e.preventDefault();
     search(sugg.active >= 0 ? sugg.items[sugg.active] : q.value);
   });
-  q.addEventListener('input', () => fetchSuggest(q.value));
+  q.addEventListener('input', () => {
+    hideSuggest();
+    const text = q.value;
+    if (text.trim() && text.length <= 200) suggestTimer = setTimeout(() => fetchSuggest(text), 90);
+  });
   q.addEventListener('blur', () => setTimeout(hideSuggest, 120));
   q.addEventListener('keydown', (e) => {
     if (e.isComposing) return;  // IME is composing: Enter / arrows belong to the IME
     const n = sugg.items.length;
     if (e.key === 'ArrowDown' && n) { e.preventDefault(); sugg.active = (sugg.active + 1) % n; renderSuggest(q.value); }
-    else if (e.key === 'ArrowUp' && n) { e.preventDefault(); sugg.active = (sugg.active - 1 + n) % n; renderSuggest(q.value); }
+    else if (e.key === 'ArrowUp' && n) { e.preventDefault(); sugg.active = sugg.active < 0 ? n - 1 : (sugg.active - 1 + n) % n; renderSuggest(q.value); }
     else if (e.key === 'Escape') { if (!$('#suggest').hidden) hideSuggest(); else q.value = ''; }
   });
   const ul = $('#suggest');
@@ -204,7 +232,13 @@ export function setup() {
   setupSearchBox();
   setupSelectionPopup();
   on('before-search', hideSuggest);
-  on('group-changed', () => { if (state.view === 'lookup' && state.current) show(state.current.query, false); });
+  on('navigation', () => { seq++; hideSuggest(); });
+  on('group-changed', () => {
+    hideSuggest();
+    if (state.view === 'lookup' && activeQuery) show(activeQuery, false);
+  });
   on('words-changed', () => { refreshRecent(); refreshStatus(); });
-  on('status', () => { if (state.view === 'lookup' && onHome) home(); });
+  for (const event of ['status', 'dicts']) {
+    on(event, () => { if (state.view === 'lookup' && onHome) home(true); });
+  }
 }

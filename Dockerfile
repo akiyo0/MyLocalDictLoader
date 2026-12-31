@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 
-# ffmpeg: converts the Speex (.spx) pronunciations inside MDict files to MP3 for browsers / Anki
+# Decode Speex pronunciation to browser WAV or Anki MP3.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg tzdata \
     && rm -rf /var/lib/apt/lists/*

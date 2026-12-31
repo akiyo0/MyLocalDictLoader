@@ -8,6 +8,7 @@ DEFAULT_LANG = "zh"
 MESSAGES: dict[str, dict[str, str]] = {
     "empty_query": {"zh": "请输入要查询的内容", "en": "Please enter something to look up", "ja": "検索する語を入力してください"},
     "empty_text": {"zh": "请输入句子", "en": "Please enter a sentence", "ja": "文を入力してください"},
+    "group_not_found": {"zh": "分组不存在，请刷新后重新选择", "en": "Group not found. Reload and select another group.", "ja": "グループがありません。再読み込みしてください。"},
     "group_name_required": {"zh": "分组名不能为空", "en": "Group name is required", "ja": "グループ名を入力してください"},
     "not_found": {"zh": "未找到", "en": "Not found", "ja": "見つかりません"},
     "dict_not_ready": {"zh": "词典尚未加载完成", "en": "Dictionary is not ready yet", "ja": "辞書はまだ読み込み中です"},
@@ -63,8 +64,8 @@ def translate(key: str, lang: str = DEFAULT_LANG, **params) -> str:
 class ApiError(Exception):
     """An error with an HTTP status and a translatable message key."""
 
-    def __init__(self, status: int, key: str, **params):
+    def __init__(self, http_status: int, key: str, **params):
         super().__init__(key)
-        self.status = status
+        self.status = http_status
         self.key = key
         self.params = params

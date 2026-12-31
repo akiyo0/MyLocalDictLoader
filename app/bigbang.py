@@ -62,8 +62,8 @@ def tokenize(text: str, dicts) -> list[dict]:
     out = []
     for m in _TOKEN_RE.finditer(text):
         t = m.group(0)
-        if t[0].isalpha() and t.isascii():
-            out.append({"t": t.replace("’", "'"), "k": "w"})
+        if t[0].isascii() and t[0].isalpha():
+            out.append({"t": t, "k": "w"})
         elif t[0].isdigit():
             out.append({"t": t, "k": "n"})
         elif _is_cjk(t):
@@ -101,7 +101,7 @@ def _first_existing(cands: list[str], dicts) -> str | None:
 
 def resolve_query(text: str, dicts) -> tuple[str, bool]:
     """Best dictionary headword for a surface form -> (query, found)."""
-    t = text.strip()
+    t = text.strip().replace("’", "'")
     q = _first_existing([t.lower()] + lemma.candidates(t), dicts)
     return (q, True) if q else (t, False)
 
@@ -122,7 +122,7 @@ def analyze(text: str, dicts, known: set[str] | None = None) -> dict:
             # only spaces between the tokens (punctuation breaks a phrase)
             if any(tokens[j]["k"] not in ("s",) for j in range(span[0] + 1, span[-1]) if j not in span):
                 continue
-            surface = " ".join(tokens[j]["t"].lower() for j in span)
+            surface = " ".join(tokens[j]["t"].lower() for j in span).replace("’", "'")
             if all(tokens[j]["t"].lower() in FUNCTION_WORDS for j in span):
                 continue
             cands = [surface] + lemma.candidates(surface)[:24]

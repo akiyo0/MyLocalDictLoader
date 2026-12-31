@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .dicts import Dictionary, Registry
 from .store import Store
+from .i18n import ApiError
 
 
 class Catalog:
@@ -18,9 +19,9 @@ class Catalog:
         ds = sorted(self.registry.dicts.values(), key=lambda d: (rank.get(d.id, 10 ** 6), d.name.lower()))
         return ds if include_disabled else [d for d in ds if d.id not in disabled]
 
-    def ready(self) -> list[Dictionary]:
+    def ready(self, group: int | None = None) -> list[Dictionary]:
         """Enabled dictionaries that can be queried, in display order."""
-        return [d for d in self.ordered() if d.ready]
+        return [d for d in self.select(group) if d.ready]
 
     def select(self, group: int | None = None, ids: str | None = None) -> list[Dictionary]:
         """Enabled dictionaries restricted to a group or an explicit id list."""
@@ -30,9 +31,10 @@ class Catalog:
             return [d for d in ds if d.id in wanted]
         if group:
             g = next((g for g in self.store.groups() if g["id"] == group), None)
-            if g:
-                wanted = set(g["dicts"])
-                return [d for d in ds if d.id in wanted]
+            if not g:
+                raise ApiError(404, "group_not_found")
+            wanted = set(g["dicts"])
+            return [d for d in ds if d.id in wanted]
         return ds
 
     def get_ready(self, did: str) -> Dictionary | None:

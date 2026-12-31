@@ -7,21 +7,27 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import uuid
+from pathlib import Path
 
 log = logging.getLogger("mydict.audio")
+
+
+def _is_speex(data: bytes) -> bool:
+    return data.startswith(b"OggS") and b"Speex" in data[:120]
+
 
 PLAYABLE = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4",
             ".aac": "audio/aac", ".opus": "audio/ogg", ".flac": "audio/flac"}
 
 
 class AudioConverter:
-    """Transcodes Speex (.spx, unsupported by browsers) to MP3 with ffmpeg; results are cached on disk."""
+    """Decode Speex once to PCM for the browser. Keep the MP3 contract for Anki."""
 
     def __init__(self, data_dir: str, max_parallel: int = 4):
-        self.cache_dir = os.path.join(data_dir, "audio")
-        os.makedirs(self.cache_dir, exist_ok=True)
+        self.data_dir = data_dir
         self.ffmpeg = shutil.which("ffmpeg")
         self._sem = threading.Semaphore(max_parallel)
 
@@ -29,44 +35,64 @@ class AudioConverter:
     def available(self) -> bool:
         return bool(self.ffmpeg)
 
-    def get(self, cache_key: str, path: str, data: bytes) -> tuple[bytes, str] | None:
+    @staticmethod
+    def cache_path(data_dir: str, cache_key: str, data: bytes, *, playback: bool = False) -> Path:
+        # Include source bytes and recipe so a replaced MDD cannot reuse an old conversion.
+        fmt = "wav" if playback else "mp3"
+        digest = hashlib.sha256(f"audio-v2:{fmt}:{cache_key}\0".encode())
+        digest.update(data)
+        key = digest.hexdigest()
+        return Path(data_dir) / "audio" / key[:2] / f"{key}.{fmt}"
+
+    def get(self, cache_key: str, path: str, data: bytes, *, playback: bool = False) -> tuple[bytes, str] | None:
         """-> (body, content type), or None when the sound cannot be made playable."""
         ext = os.path.splitext(path)[1].lower()
-        if ext in PLAYABLE and not (ext == ".ogg" and b"Speex" in data[:120]):
+        if not data:
+            return None
+        if ext in PLAYABLE and not _is_speex(data):
             return data, PLAYABLE[ext]
         if not self.ffmpeg:
             return None
-        h = hashlib.sha1(cache_key.encode("utf-8")).hexdigest()
-        out = os.path.join(self.cache_dir, h[:2], h + ".mp3")
+        out = self.cache_path(self.data_dir, cache_key, data, playback=playback)
+        mime = PLAYABLE[out.suffix]
         try:
-            with open(out, "rb") as f:
-                return f.read(), "audio/mpeg"
-        except FileNotFoundError:
+            cached = out.read_bytes()
+            if cached:
+                return cached, mime
+        except OSError:
             pass
-        body = self._convert(path, data)
-        if body is None:
+        body = self._convert(path, data, playback=playback)
+        if not body:
             return None
+        tmp = out.with_suffix(f".{uuid.uuid4().hex}.tmp")
         try:
-            os.makedirs(os.path.dirname(out), exist_ok=True)
-            tmp = f"{out}.{uuid.uuid4().hex}.tmp"  # unique: two requests may convert the same file at once
-            with open(tmp, "wb") as f:
-                f.write(body)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_bytes(body)
             os.replace(tmp, out)
-        except OSError as e:  # a read-only cache must not break playback
+        except OSError as e:
             log.warning("cannot cache %s: %s", path, e)
-        return body, "audio/mpeg"
-
-    def _convert(self, path: str, data: bytes) -> bytes | None:
-        with self._sem:
             try:
-                r = subprocess.run(
-                    [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
-                     "-ac", "1", "-codec:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
-                    input=data, capture_output=True, timeout=20)
-            except (OSError, subprocess.TimeoutExpired) as e:
-                log.warning("ffmpeg failed for %s: %s", path, e)
-                return None
-        if r.returncode != 0 or not r.stdout:
-            log.warning("ffmpeg failed for %s: %s", path, r.stderr.decode("utf-8", "ignore")[:300])
-            return None
-        return r.stdout
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return body, mime
+
+    def _convert(self, path: str, data: bytes, *, playback: bool) -> bytes | None:
+        # A seekable output lets ffmpeg finalize the RIFF sizes and MP3 gapless metadata.
+        # Prefer the reference decoder when available, with the native decoder as fallback.
+        decoders = [["-c:a", "libspeex"], []] if _is_speex(data) else [[]]
+        codec = ["-c:a", "pcm_s16le"] if playback else ["-c:a", "libmp3lame", "-b:a", "96k"]
+        try:
+            with self._sem, tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / ("sound.wav" if playback else "sound.mp3")
+                for decoder in decoders:
+                    result = subprocess.run(
+                        [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *decoder,
+                         "-i", "pipe:0", "-map", "0:a:0", "-ac", "1", *codec, str(dest)],
+                        input=data, capture_output=True, timeout=20)
+                    if not result.returncode and dest.is_file() and dest.stat().st_size:
+                        return dest.read_bytes()
+                log.warning("ffmpeg failed for %s: %s", path, result.stderr.decode("utf-8", "ignore")[:300])
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log.warning("ffmpeg failed for %s: %s", path, e)
+        return None

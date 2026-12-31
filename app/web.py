@@ -41,8 +41,8 @@ class RevalidatingStatic(StaticFiles):
         return resp
 
 
-def _error(request: Request, status: int, key: str, **params) -> JSONResponse:
-    return JSONResponse({"detail": translate(key, get_lang(request), **params), "code": key}, status_code=status)
+def _error(request: Request, http_status: int, key: str, **params) -> JSONResponse:
+    return JSONResponse({"detail": translate(key, get_lang(request), **params), "code": key}, status_code=http_status)
 
 
 def _authorized(header: str | None, cfg: Config) -> bool:
@@ -52,7 +52,9 @@ def _authorized(header: str | None, cfg: Config) -> bool:
         user, _, pwd = base64.b64decode(header[6:]).decode("utf-8").partition(":")
     except (binascii.Error, UnicodeDecodeError):
         return False
-    return secrets.compare_digest(user, cfg.auth_user) and secrets.compare_digest(pwd, cfg.auth_password)
+    user_ok = secrets.compare_digest(user.encode(), cfg.auth_user.encode())
+    password_ok = secrets.compare_digest(pwd.encode(), cfg.auth_password.encode())
+    return user_ok and password_ok
 
 
 def create_app(cfg: Config | None = None) -> FastAPI:
@@ -64,9 +66,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def lifespan(_app):
         log.info("dictionaries: %s | fonts: %s | data: %s | ffmpeg: %s | auth: %s", cfg.dict_dir, cfg.font_dir,
                  cfg.data_dir, services.audio.ffmpeg or "not found", "on" if cfg.auth_enabled else "off")
-        services.start()
-        yield
-        services.close()
+        try:
+            services.start()
+            yield
+        finally:
+            services.close()
 
     app = FastAPI(title="MyDict", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.services = services
@@ -101,6 +105,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     def index():
-        return FileResponse(index_html, headers={"Cache-Control": "no-cache"})
+        return FileResponse(index_html, headers={
+            "Cache-Control": "no-cache",
+            "Content-Security-Policy": (
+                "img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                "object-src 'none'; frame-src 'none'; base-uri 'none'"
+            ),
+        })
 
     return app

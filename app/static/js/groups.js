@@ -16,6 +16,7 @@ export function render() {
     const b = document.createElement('button');
     b.className = 'chip' + (c.id === state.group ? ' active' : '');
     b.textContent = c.name;
+    b.setAttribute('aria-pressed', String(c.id === state.group));
     b.title = c.title;
     b.onclick = () => setGroup(c.id);
     bar.appendChild(b);

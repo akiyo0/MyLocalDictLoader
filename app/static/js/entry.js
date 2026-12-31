@@ -1,44 +1,14 @@
 // Rendering of lookup results: one card per dictionary, each isolated in a shadow root so
 // dictionary CSS cannot leak into the page (or into other dictionaries).  Also audio playback.
+import { playUrl, speak } from './audio.js';
 import { t, joinList } from './i18n.js';
 import { search } from './nav.js';
 import { entryUserCss } from './prefs.js';
 import { setGroup, state } from './state.js';
-import { $$, esc, isDark, LS, toast } from './util.js';
+import { esc, isDark, LS } from './util.js';
 
 const UK_RE = /(^|[\/\\_\-.])(uk|gb|br|bre)([\/\\_\-.]|$)/i;
 const CLAMP_PX = 640;
-
-/* ---------------- audio ---------------- */
-let curAudio = null;
-
-export function speak(text, lang = 'en-GB') {
-  if (!text || !('speechSynthesis' in window)) { toast(t('audio.failed'), true); return; }
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang;
-  speechSynthesis.speak(u);
-}
-
-/** Play a sound URL; falls back to browser speech synthesis when the file cannot be played. */
-export function playUrl(url, btn, word, lang) {
-  try { curAudio?.pause(); } catch { /* ignore */ }
-  for (const b of $$('.pron-btn.playing')) b.classList.remove('playing');
-  const audio = new Audio(url);
-  curAudio = audio;
-  let failed = false;
-  const done = () => btn?.classList.remove('playing');
-  const fail = () => {
-    if (failed) return;
-    failed = true;
-    done();
-    speak(word, lang);
-  };
-  btn?.classList.add('playing');
-  audio.addEventListener('ended', done);
-  audio.addEventListener('error', fail);
-  audio.play().catch((err) => { if (err?.name !== 'AbortError') fail(); });
-}
 
 function playSound(dictId, path, word) {
   const url = `/api/audio/${dictId}/` + path.split('/').map(encodeURIComponent).join('/');
@@ -74,7 +44,7 @@ function wordHead(data) {
   if (data.results.length && !data.pron.uk && !data.pron.us && 'speechSynthesis' in window && ascii) {
     const b = el('button', 'pron-btn', `🔊 ${esc(t('pron.tts'))}`);
     b.title = t('pron.ttsTitle');
-    b.onclick = () => speak(data.headword, 'en-GB');
+    b.onclick = () => speak(data.headword, 'en-GB', b);
     head.appendChild(b);
   }
   head.appendChild(el('span', 'meta', data.results.length ? esc(t('lookup.meta', { n: data.results.length, ms: data.ms })) : ''));
@@ -132,12 +102,13 @@ function makeCard(res, clamp) {
   art.id = 'd-' + res.dict;
   if (LS.get('collapsed', {})[res.dict]) art.classList.add('collapsed');
   const keys = [...new Set(res.entries.map((e) => e.key))].join(' · ');
-  art.innerHTML = `<header title="${esc(t('card.toggle'))}"><span class="dname">${esc(res.name)}</span>
-    <span class="dkey">${esc(keys)}</span><span class="caret">▼</span></header>
+  art.innerHTML = `<header><button type="button" class="card-toggle" aria-expanded="${!art.classList.contains('collapsed')}" title="${esc(t('card.toggle'))}"><span class="dname">${esc(res.name)}</span>
+    <span class="dkey">${esc(keys)}</span><span class="caret">▼</span></button></header>
     <div class="card-body"><div class="host"></div></div>
     <button class="expand" hidden>${esc(t('card.expand'))}</button>`;
-  art.querySelector('header').onclick = () => {
-    art.classList.toggle('collapsed');
+  const toggle = art.querySelector('.card-toggle');
+  toggle.onclick = () => {
+    toggle.setAttribute('aria-expanded', String(!art.classList.toggle('collapsed')));
     const c = LS.get('collapsed', {});
     if (art.classList.contains('collapsed')) c[res.dict] = 1; else delete c[res.dict];
     LS.set('collapsed', c);
@@ -190,7 +161,7 @@ function onEntryClick(e, res, root) {
   if (/^sound:\/\//i.test(href)) {
     const path = href.replace(/^sound:\/\//i, '').replace(/\\/g, '/').replace(/^\/+/, '');
     const word = (a.previousSibling?.textContent || '').trim().split(/[|,]/).pop().trim();
-    playSound(res.dict, path, word || state.current?.headword);
+    playSound(res.dict, path, word || res.entries[0]?.key);
   } else if (/^(entry|bword):\/\//i.test(href)) {
     let target = href.replace(/^(entry|bword):\/\//i, '');
     try { target = decodeURIComponent(target); } catch { /* keep raw */ }

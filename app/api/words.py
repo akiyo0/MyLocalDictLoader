@@ -38,28 +38,30 @@ class AddItem(BaseModel):
 
 
 class AddBody(BaseModel):
+    group: int | None = Field(default=None, ge=0)
     items: list[AddItem] = Field(max_length=300)
 
 
 @router.post("/api/words/add")
 def add_words(body: AddBody, svc: Svc):
     """Add several words / phrases to the word book (used by the sentence page)."""
-    ready = svc.catalog.ready()
-    added, missing = [], []
+    ready = svc.catalog.ready(body.group)
+    prefer_lemma = svc.store.settings()["prefer_lemma"]
+    records, missing = [], []
     for it in body.items:
         q = lk.clean_query(it.query)
         if not q:
             continue
-        r = lk.resolve(q, ready, ready)
+        r = lk.resolve(q, ready, prefer_lemma)
         if not r.results:
             missing.append(q)
             continue
         form = lk.clean_query(it.form) or r.redirected_from
         if form and form.lower() == r.headword.lower():
             form = None
-        svc.store.record(r.headword, form, [d.id for d, _ in r.results])
-        added.append(r.headword)
-    return {"added": added, "missing": missing}
+        records.append((r.headword, form, [d.id for d, _ in r.results]))
+    svc.store.record_many(records)
+    return {"added": [word for word, _, _ in records], "missing": missing}
 
 
 @router.post("/api/words/delete")

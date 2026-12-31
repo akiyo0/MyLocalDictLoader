@@ -349,9 +349,11 @@ class MDictFile:
 
     # ---------------- index building ----------------------------------
 
-    def _index_path(self) -> str:
+    def _index_path(self, signature: str) -> str:
         import hashlib
-        h = hashlib.sha1(os.path.abspath(self.path).encode("utf-8")).hexdigest()[:16]
+        # A new file version can be indexed while readers still hold the previous SQLite file.
+        identity = f"{os.path.abspath(self.path)}:{signature}"
+        h = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:16]
         base = os.path.splitext(os.path.basename(self.path))[0]
         base = re.sub(r"[^\w.-]+", "_", base)[:40]
         ext = "mdd" if self.is_mdd else "mdx"
@@ -359,12 +361,12 @@ class MDictFile:
 
     def _signature(self) -> str:
         st = os.stat(self.path)
-        return f"{INDEX_SCHEMA_VERSION}:{st.st_size}:{int(st.st_mtime)}"
+        return f"{INDEX_SCHEMA_VERSION}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
 
     def open(self) -> None:
         os.makedirs(self.index_dir, exist_ok=True)
-        idx = self._index_path()
         sig = self._signature()
+        idx = self._index_path(sig)
         if not self._index_valid(idx, sig):
             self._build_index(idx, sig)
         db = sqlite3.connect(idx, check_same_thread=False)

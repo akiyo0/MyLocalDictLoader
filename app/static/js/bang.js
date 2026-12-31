@@ -10,8 +10,18 @@ import { $, api, debounce, esc, toast } from './util.js';
 
 const bang = { text: '', tokens: [], units: [], initial: [], cur: null, translation: '', seq: 0, cache: new Map() };
 
-export async function show(text) {
+let entrySeq = 0;
+const unitKey = (u) => u.idx.join(',') + ':' + u.text;
+
+export async function show(text, regroup = false) {
+  const previous = new Map();
+  if (regroup) for (const u of bang.units) if (u.found) previous.set(unitKey(u), u.sel);
   const my = ++bang.seq;
+  entrySeq++;
+  $('#bangAdd').disabled = true;
+  $('#bangAi').classList.remove('busy');
+  $('#bangAi').disabled = true;
+  updateAiButton();
   Object.assign(bang, { text, tokens: [], units: [], cur: null, translation: '' });
   bang.cache.clear();
   $('#q').value = text;
@@ -22,15 +32,16 @@ export async function show(text) {
   $('#bangTrans').hidden = true;
   let res;
   try {
-    res = await api('/api/bang', { json: { text } });
+    res = await api('/api/bang', { json: { text, group: state.group } });
   } catch (e) {
     if (my === bang.seq) $('#bangTokens').innerHTML = `<span class="muted">${esc(t('bang.failed', { msg: e.message }))}</span>`;
     return;
   }
   if (my !== bang.seq) return;
-  apply(res);
+  $('#bangAi').disabled = false;
+  apply(res, previous);
   updateAiButton();
-  if (state.settings.llm?.configured && state.settings.llm.auto) runAi();
+  if (!regroup && state.settings.llm?.configured && state.settings.llm.auto) runAi();
 }
 
 export function rerender() {
@@ -47,10 +58,15 @@ function updateAiButton() {
   ai.title = t(state.settings.llm?.configured ? 'bang.aiTitle' : 'bang.aiNotConfigured');
 }
 
-function apply(res) {
+function apply(res, previous) {
   bang.tokens = res.tokens;
   bang.units = res.units;
   bang.initial = res.units.filter((u) => u.sel).map((u) => u.id);
+  if (previous) {
+    for (const u of bang.units) {
+      if (u.found && previous.has(unitKey(u))) u.sel = previous.get(unitKey(u));
+    }
+  }
   bang.translation = res.translation || '';
   bang.cur = selected()[0]?.id ?? null;
   render();
@@ -65,6 +81,7 @@ function selected() {
 const unitById = (id) => bang.units.find((u) => u.id === id);
 
 function render() {
+  const focused = document.activeElement?.closest('#bangTokens .tk, #bangChips button')?.dataset.focus;
   const sel = selected();
   // one colour per selected multi-token unit so several phrases stay distinguishable
   const phColor = new Map();
@@ -84,6 +101,8 @@ function render() {
         curTok.has(i) && 'cur', wu && !wu.found && 'miss', wu?.seen && 'seen'].filter(Boolean).join(' ');
       b.textContent = tk.t;
       b.dataset.i = i;
+      b.dataset.focus = 'token-' + i;
+      b.setAttribute('aria-pressed', String(onTok.has(i)));
       const hints = bang.units.filter((u) => u.idx.includes(i))
         .map((u) => (u.query !== u.text || u.gloss) ? `${u.query}${u.gloss ? ': ' + u.gloss : ''}` : '').filter(Boolean);
       if (wu?.seen) hints.push(t('bang.inWordbook'));
@@ -108,8 +127,8 @@ function render() {
     c.className = 'uchip' + (u.id === bang.cur ? ' cur' : '') + (u.found ? '' : ' miss');
     c.title = u.found ? t('bang.chipTitle', { q: u.query }) : t('bang.notInDict');
     const label = u.query.toLowerCase() !== u.text.toLowerCase() ? `${u.text} → ${u.query}` : u.query;
-    c.innerHTML = `<span>${esc(label)}</span>${u.gloss ? `<span class="g">${esc(u.gloss)}</span>` : ''}`
-      + `<button class="x" title="${esc(t('bang.deselect'))}" aria-label="${esc(t('bang.deselect'))}">✕</button>`;
+    c.innerHTML = `<button class="pick" data-focus="pick-${u.id}" aria-pressed="${u.id === bang.cur}">${esc(label)}${u.gloss ? `<span class="g">${esc(u.gloss)}</span>` : ''}</button>`
+      + `<button class="x" data-focus="remove-${u.id}" title="${esc(t('bang.deselect'))}" aria-label="${esc(t('bang.deselect'))}">✕</button>`;
     c.onclick = (e) => {
       if (e.target.closest('.x')) { toggle(u, false); return; }
       bang.cur = u.id;
@@ -118,6 +137,7 @@ function render() {
     };
     chips.appendChild(c);
   }
+  if (focused) (document.querySelector(`[data-focus="${focused}"]`) || chips.querySelector('.pick') || box.querySelector('.tk'))?.focus({ preventScroll: true });
   const n = sel.filter((u) => u.found).length;
   const add = $('#bangAdd');
   add.disabled = !n;
@@ -150,23 +170,24 @@ function onToken(i, single) {
 }
 
 async function showCurrent() {
+  const my = ++entrySeq;
   const box = $('#bangResults');
   const u = unitById(bang.cur);
   if (!u) { box.innerHTML = ''; return; }
-  const my = bang.seq;
   const key = `${u.query}|${state.group}`;
   let data = bang.cache.get(key);
   if (!data) {
+    box.replaceChildren();
     try {
       data = await api('/api/lookup?' + groupParams(new URLSearchParams({ q: u.query, record: 'false' })));
     } catch (e) {
+      if (my !== entrySeq) return;
       box.innerHTML = `<div class="empty">${esc(t('lookup.failed', { msg: e.message }))}</div>`;
       return;
     }
+    if (my !== entrySeq) return;
     bang.cache.set(key, data);
   }
-  if (my !== bang.seq || bang.cur !== u.id) return;
-  state.current = data;
   renderResults(data, box);
 }
 
@@ -182,7 +203,7 @@ async function runAi() {
   btn.classList.add('busy');
   btn.textContent = '✨ ' + t('bang.aiBusy');
   try {
-    const res = await api('/api/bang/ai', { json: { text: bang.text }, timeout: 120000 });
+    const res = await api('/api/bang/ai', { json: { text: bang.text, group: state.group }, timeout: 120000 });
     if (my !== bang.seq) return;
     bang.cache.clear();
     apply(res);
@@ -190,24 +211,25 @@ async function runAi() {
   } catch (e) {
     if (my === bang.seq) toast(t('bang.aiFailed', { msg: e.message }), true);
   } finally {
-    btn.classList.remove('busy');
-    updateAiButton();
+    if (my === bang.seq) {
+      btn.classList.remove('busy');
+      updateAiButton();
+    }
   }
 }
 
 async function addSelected() {
+  const my = bang.seq;
   const sel = selected().filter((u) => u.found);
   if (!sel.length) return;
   $('#bangAdd').disabled = true;
   try {
-    const r = await api('/api/words/add', { json: { items: sel.map((u) => ({ query: u.query, form: u.text })) } });
-    const added = new Set(r.added.map((w) => w.toLowerCase()));
-    for (const u of sel) if (added.has(u.query.toLowerCase())) u.seen = true;
-    for (const u of bang.units) {
-      if (u.idx.length === 1 && sel.some((s) => s.idx.includes(u.idx[0]))) u.seen = true;
-    }
-    toast(t('bang.added', { n: r.added.length }) + (r.missing.length ? t('bang.addedMissing', { n: r.missing.length }) : ''));
+    const r = await api('/api/words/add', { json: { group: state.group, items: sel.map((u) => ({ query: u.query, form: u.text })) } });
     emit('words-changed');
+    if (my !== bang.seq) return;
+    const added = new Set(r.added.map((w) => w.toLowerCase()));
+    for (const u of bang.units) if (added.has(u.query.toLowerCase())) u.seen = true;
+    toast(t('bang.added', { n: r.added.length }) + (r.missing.length ? t('bang.addedMissing', { n: r.missing.length }) : ''));
   } catch (e) {
     toast(t('bang.addFailed', { msg: e.message }), true);
   }
@@ -242,7 +264,8 @@ export function setup() {
     showCurrent();
   };
   $('#bangWhole').onclick = () => lookupWhole(bang.text);
-  on('group-changed', () => { if (state.view === 'bang') showCurrent(); });
+  on('navigation', () => { bang.seq++; entrySeq++; });
+  on('group-changed', () => { if (state.view === 'bang') show(bang.text, true); });
   on('settings', () => { if (state.view === 'bang') updateAiButton(); });
   // keep the sticky selection bar just under the (variable-height) top bar
   const setTop = () => document.documentElement.style.setProperty('--topbar-h', $('.topbar').offsetHeight + 'px');

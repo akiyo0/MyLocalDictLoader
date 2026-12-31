@@ -21,4 +21,5 @@ def get_lang(request: Request) -> str:
 Svc = Annotated[Services, Depends(get_services)]
 Lang = Annotated[str, Depends(get_lang)]
 
-CACHE_LONG = {"Cache-Control": "public, max-age=604800"}
+RESOURCE_HEADERS = {"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff",
+                    "Content-Security-Policy": "sandbox; default-src 'none'"}

@@ -3,7 +3,7 @@ import { ankiConnect, ankiInvoke, pickFields, pickModel } from './anki.js';
 import { emit, on } from './bus.js';
 import { joinList, lang, LANGS, setLang, t } from './i18n.js';
 import { fonts, loadFonts, prefs, setPref } from './prefs.js';
-import { dictName, reloadGroups, saveDictOrder, saveSettings, state } from './state.js';
+import { dictName, reloadGroups, saveDictOrder, saveSettings, settingsSaved, state } from './state.js';
 import { $, $$, api, debounce, esc, toast } from './util.js';
 
 const LLM_MODELS = {
@@ -15,7 +15,7 @@ const ankiMeta = { loaded: false };
 
 /** Set a form control's value unless the user is editing it right now. */
 function setValue(el, v) {
-  if (el === document.activeElement) return;
+  if (el === document.activeElement || el.dataset.unsaved) return;
   if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? '';
 }
 
@@ -83,13 +83,13 @@ function renderDictList() {
     return;
   }
   state.dicts.forEach((d, i) => {
-    const st = STATUS_KEYS[d.status] ? t(STATUS_KEYS[d.status], { err: d.error }) : d.status;
+    const st = d.error ? t('dicts.error', { err: d.error }) : t(STATUS_KEYS[d.status]);
     const li = document.createElement('li');
     li.innerHTML = `
       <input type="checkbox" ${d.enabled ? 'checked' : ''} title="${esc(t('dicts.enable'))}">
       <span class="status-dot ${esc(d.status)}" title="${esc(st)}"></span>
       <div class="grow"><div class="dn">${esc(d.name)} ${d.audio_only ? `<span class="badge">${esc(t('dicts.audio'))}</span>` : ''}</div>
-      <div class="dm">${esc(t('dicts.entries', { n: d.entries.toLocaleString() }))} · ${esc(d.file)}${d.status !== 'ready' ? ' · ' + esc(st) : ''}</div></div>
+      <div class="dm">${esc(t('dicts.entries', { n: d.entries.toLocaleString() }))} · ${esc(d.file)}${d.error || d.status !== 'ready' ? ' · ' + esc(st) : ''}</div></div>
       <div class="arrows"><button class="icon-btn" data-mv="-1" title="${esc(t('dicts.up'))}" ${i === 0 ? 'disabled' : ''}>↑</button>
       <button class="icon-btn" data-mv="1" title="${esc(t('dicts.down'))}" ${i === state.dicts.length - 1 ? 'disabled' : ''}>↓</button></div>`;
     li.querySelector('input').onchange = (e) => { d.enabled = e.target.checked; saveDictOrder(); };
@@ -177,13 +177,27 @@ function setupLlm() {
       if (k === 'provider') {  // switch to a sensible model / endpoint for the new provider
         patch.model = LLM_MODELS[v][0];
         patch.base_url = v === 'openai' ? 'https://api.deepseek.com' : '';
+        $('[data-llm="base_url"]').value = patch.base_url;
+        $('[data-llm="api_key"]').value = '';
       }
-      await saveSettings({ llm: patch });
+      if (k === 'api_key' && v) {
+        // Bind a newly entered key to the endpoint visible in this tab.
+        patch.provider = $('[data-llm="provider"]').value;
+        patch.base_url = $('[data-llm="base_url"]').value.trim();
+      }
+      el.dataset.unsaved = '1';
+      if (!await saveSettings({ llm: patch })) return;
+      delete el.dataset.unsaved;
       renderLlm();
+      if (k === 'provider' || k === 'base_url') $('#llmState').textContent = t('llm.keyNote');
     });
   }
   $('#btnLlmTest').onclick = async () => {
     const st = $('#llmState');
+    if (!await settingsSaved() || $('[data-llm][data-unsaved]')) {
+      st.textContent = t('settings.saveFirst');
+      return;
+    }
     st.textContent = t('llm.testing');
     try {
       const r = await api('/api/llm/test', { method: 'POST', timeout: 120000 });
@@ -222,6 +236,7 @@ async function connectAnki() {
   const st = $('#ankiState');
   st.textContent = t('anki.connecting');
   try {
+    if (!await settingsSaved() || $('[data-anki][data-unsaved]')) throw new Error(t('settings.saveFirst'));
     await ankiConnect();
     const [decks, models] = await Promise.all([ankiInvoke('deckNames'), ankiInvoke('modelNames')]);
     ankiMeta.loaded = true;
@@ -242,7 +257,9 @@ function setupAnki() {
     el.addEventListener('change', async () => {
       const k = el.dataset.anki;
       const v = el.type === 'checkbox' ? el.checked : el.value.trim();
-      await saveSettings({ anki: { [k]: v } });
+      el.dataset.unsaved = '1';
+      if (!await saveSettings({ anki: { [k]: v } })) return;
+      delete el.dataset.unsaved;
       if (k === 'model' && ankiMeta.loaded) loadFields(v).catch((e) => toast(e.message, true));
     });
   }

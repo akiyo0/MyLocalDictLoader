@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from . import lemma, sounds
+from . import content, lemma, sounds
 from .dicts import Dictionary
 
 MAX_QUERY = 120
@@ -49,9 +49,9 @@ class Resolution:
     lemmas: list[str] = field(default_factory=list)
 
 
-def resolve(q: str, selected: list[Dictionary], all_ready: list[Dictionary], prefer_lemma: bool = False) -> Resolution:
+def resolve(q: str, selected: list[Dictionary], prefer_lemma: bool = False) -> Resolution:
     """Find what to show for a query: the word itself, or its base form when only that exists."""
-    lemmas = found_lemmas(q, all_ready)
+    lemmas = found_lemmas(q, selected)
     headword, redirected_from, results = q, None, []
     if prefer_lemma and lemmas:
         results = search(lemmas[0], selected, loose_fallback=False)
@@ -115,5 +115,5 @@ def serialize_results(results: Results) -> list[dict]:
         "name": d.name,
         "audio_only": d.audio_only,
         "css": [d.res_url(c) for c in d.css_files],
-        "entries": [{"key": k, "html": d.rewrite_html(h)} for k, h in entries],
+        "entries": [{"key": k, "html": content.entry_html(d.rewrite_html(h))} for k, h in entries],
     } for d, entries in results]

@@ -1,5 +1,6 @@
 // Entry point: wires the modules together, routes on the URL hash and watches index building.
 import * as anki from './anki.js';
+import { stopPlayback } from './audio.js';
 import * as bang from './bang.js';
 import { emit, on } from './bus.js';
 import * as groups from './groups.js';
@@ -26,6 +27,8 @@ function decode(s) {
 }
 
 function route() {
+  stopPlayback();
+  emit('navigation');
   const h = location.hash || '#/';
   const record = consumeRecord();
   let m;
@@ -58,7 +61,7 @@ async function pollStatus() {
   } finally {
     polling = false;
   }
-  const errs = state.dicts.filter((d) => d.status === 'error');
+  const errs = state.dicts.filter((d) => d.error);
   banner.hidden = !errs.length;
   if (errs.length) banner.textContent = t('banner.errors', { n: errs.length, list: joinList(errs.map((d) => d.name)) });
   if (state.view === 'lookup' && state.current?.not_ready.length) lookup.show(state.current.query, false);
@@ -85,6 +88,7 @@ async function init() {
   on('status', updateWordCount);
   on('lang', onLangChange);
   on('rescan', pollStatus);
+  on('group-changed', stopPlayback);
   try {
     await Promise.all([loadAll(), loadFonts()]);
   } catch (e) {
@@ -99,7 +103,7 @@ async function init() {
   lookup.refreshRecent();
   window.addEventListener('hashchange', route);
   route();
-  if (state.status.loading || state.dicts.some((d) => d.status === 'error')) pollStatus();
+  if (state.status.loading || state.dicts.some((d) => d.error)) pollStatus();
   if (!/^#\/[ws]\//.test(location.hash) && !isTouch()) $('#q').focus();
 }
 

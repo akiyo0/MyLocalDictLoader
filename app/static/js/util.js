@@ -58,8 +58,7 @@ export function toast(msg, isErr = false) {
 }
 
 export function isDark() {
-  const th = document.documentElement.dataset.theme;
-  return th ? th === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  return getComputedStyle(document.documentElement).colorScheme === 'dark';
 }
 
 export const isTouch = () => matchMedia('(pointer: coarse)').matches;

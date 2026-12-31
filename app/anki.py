@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import re
 import time
 
-from . import sounds
+from . import content, lookup
 from .dicts import Dictionary
 
 MAX_CARDS = 2000
@@ -59,7 +60,7 @@ def clean_entry(html: str) -> str:
     html = _IMG_RE.sub("", html)
     html = _ENTRY_A_RE.sub(r"<u>\1</u>", html)
     html = _WS_RE.sub("> <", html)
-    return html.strip()
+    return content.card_html(html.strip())
 
 
 def entry_css(d: Dictionary, raw_entries: list[str]) -> str:
@@ -83,44 +84,45 @@ def entry_css(d: Dictionary, raw_entries: list[str]) -> str:
 def build_back(d: Dictionary, entries: list[tuple[str, str]], include_css: bool) -> str:
     raws = [h for _, h in entries]
     body = '<hr class="mdx-sep">'.join(clean_entry(h) for h in raws)
+    if not html_lib.unescape(re.sub(r"<[^>]+>", "", body)).strip():
+        return ""
     scope = f"mdx-{d.id}"
     html = f'<div class="mdx-card {scope}">{body}</div>'
     if include_css:
         css = entry_css(d, raws)
         if css:
-            html = f"<style>{scope_css(css, '.' + scope)}</style>{html}"
+            # Cards must be self-contained. Never let stylesheet text close the style element.
+            css = scope_css(css, "." + scope)
+            if not re.search(r"url\s*\(|@import|image-set\s*\(|[<\\\\]", css, re.I):
+                html = f"<style>{css}</style>{html}"
     return html
 
 
-def _find_sound(word: str, dicts: list[Dictionary], accent: str) -> dict | None:
-    """Pronunciation for a card: pronunciation-only dictionaries first."""
-    for d in sorted(dicts, key=lambda d: not d.audio_only):
-        snd: dict[str, str] = {}
-        for _, h in d.lookup(word):
-            for k, p in sounds.pick_sounds(h).items():
-                snd.setdefault(k, p)
-        p = snd.get(accent) or next(iter(snd.values()), None)
-        if p:
-            safe = re.sub(r"[^\w.-]+", "_", word)[:60]
-            return {"url": sounds.audio_url(d.id, p), "filename": f"mydict_{safe}_{accent}.mp3"}
-    return None
+def _find_sound(word: str, results: lookup.Results, accent: str) -> dict | None:
+    pronunciations = lookup.pronunciations(results)
+    if not pronunciations:
+        return None
+    actual = accent if accent in pronunciations else next(iter(pronunciations))
+    safe = re.sub(r"[^\w.-]+", "_", word)[:60]
+    return {"url": pronunciations[actual], "filename": f"mydict_{safe}_{actual}.mp3"}
 
 
 def make_cards(words: list[str], dicts: list[Dictionary], back_dict: str = "auto",
                include_css: bool = True, accent: str = "uk") -> list[dict]:
-    text_dicts = [d for d in dicts if not d.audio_only] or dicts
-    if back_dict != "auto":
-        chosen = [d for d in dicts if d.id == back_dict]
-        text_dicts = chosen + [d for d in text_dicts if d.id != back_dict]
     cards = []
-    for w in words[:MAX_CARDS]:
-        back, src = "", None
-        for d in text_dicts:
-            entries = d.lookup(w)
-            if entries:
-                back, src = build_back(d, entries, include_css), d.name
+    for word in words[:MAX_CARDS]:
+        # Keep the original front (including old word-book spellings), resolve back and sound together.
+        matches = lookup.resolve(word, dicts).results
+        ordered = sorted(matches, key=lambda pair: (pair[0].id != back_dict, pair[0].audio_only))
+        back, source = "", None
+        for dictionary, entries in ordered:
+            # audio_only is a heuristic. A short definition may still remain after removing links.
+            back = build_back(dictionary, entries, include_css)
+            if back:
+                source = dictionary.name
                 break
-        cards.append({"word": w, "front": w, "back": back, "source": src, "audio": _find_sound(w, dicts, accent)})
+        cards.append({"word": word, "front": word, "back": back, "source": source,
+                      "audio": _find_sound(word, matches, accent)})
     return cards
 
 
@@ -130,7 +132,7 @@ def export_text(cards: list[dict]) -> tuple[str, str]:
     for c in cards:
         if not c["back"]:
             continue
-        front = re.sub(r"[\t\r\n]+", " ", c["front"])
+        front = re.sub(r"[\t\r\n]+", " ", html_lib.escape(c["front"]))
         back = re.sub(r"[\t\r\n]+", " ", c["back"])
         lines.append(f"{front}\t{back}")
     return time.strftime("mydict-anki-%Y%m%d-%H%M.txt"), "\n".join(lines) + "\n"

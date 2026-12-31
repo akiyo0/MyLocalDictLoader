@@ -13,7 +13,8 @@ KEY_MASK = "•" * 8
 def public_settings(s: dict) -> dict:
     """Never send the API key back to the browser - only a masked hint."""
     key = s["llm"].get("api_key") or ""
-    s["llm"] = {**s["llm"], "api_key": (KEY_MASK + key[-4:]) if key else "", "configured": llm.configured(s["llm"])}
+    s["llm"] = {**s["llm"], "api_key": KEY_MASK if key else "", "has_key": bool(key),
+                "configured": llm.configured(s["llm"])}
     return s
 
 

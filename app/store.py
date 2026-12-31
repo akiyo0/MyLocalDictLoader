@@ -146,7 +146,12 @@ class Store:
 
     def update_settings(self, patch: dict) -> dict:
         """Merge a partial update.  Unknown keys and values of the wrong type are ignored."""
+        with self._lock:
+            return self._merge_settings(patch)
+
+    def _merge_settings(self, patch: dict) -> dict:
         cur = self.settings()
+        previous = cur["llm"].copy()
         changed = {}
         for k, v in (patch or {}).items():
             if k not in DEFAULT_SETTINGS:
@@ -168,12 +173,17 @@ class Store:
                     cur[k] = changed[k] = _coerce(v, default, k)
                 except ValueError:
                     continue
+        model = cur["llm"]
+        if any(model[k] != previous[k] for k in ("provider", "base_url")):
+            # A target change must never forward existing credentials or automatically send text.
+            if model["api_key"] == previous["api_key"]:
+                model["api_key"] = ""
+            model["auto"] = False
         if changed:
             with self._tx() as db:
                 for k, v in changed.items():
                     db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (k, json.dumps(v, ensure_ascii=False)))
-            with self._lock:
-                self._settings_cache = None
+            self._settings_cache = None
         return self.settings()
 
     # ---------------- groups ----------------------------------------
@@ -181,11 +191,11 @@ class Store:
         rows = self._exec("SELECT id, name, dicts FROM groups ORDER BY pos, id")
         return [{"id": r[0], "name": r[1], "dicts": _loads(r[2], [])} for r in rows]
 
-    def save_group(self, gid: int | None, name: str, dicts: list[str]) -> int:
+    def save_group(self, gid: int | None, name: str, dicts: list[str]) -> int | None:
         with self._tx() as db:
-            if gid:
-                db.execute("UPDATE groups SET name=?, dicts=? WHERE id=?", (name, json.dumps(dicts), gid))
-                return gid
+            if gid is not None:
+                cur = db.execute("UPDATE groups SET name=?, dicts=? WHERE id=?", (name, json.dumps(dicts), gid))
+                return gid if cur.rowcount else None
             pos = db.execute("SELECT COALESCE(MAX(pos), 0) + 1 FROM groups").fetchone()[0]
             cur = db.execute("INSERT INTO groups (name, dicts, pos) VALUES (?, ?, ?)", (name, json.dumps(dicts), pos))
             return cur.lastrowid
@@ -201,25 +211,35 @@ class Store:
 
     # ---------------- word book -------------------------------------
     def record(self, word: str, form: str | None, dict_ids: list[str]) -> None:
-        word = word.strip()
-        if not word:
+        self.record_many([(word, form, dict_ids)])
+
+    def record_many(self, records: list[tuple[str, str | None, list[str]]]) -> None:
+        """Commit one selection together. Callers resolve dictionary lookups before taking the lock."""
+        if not records:
             return
         now = _now()
         with self._tx() as db:
-            row = db.execute("SELECT forms, dicts FROM words WHERE word=?", (word,)).fetchone()
-            if row is None:
-                forms = [form] if form and form != word else []
-                db.execute(
-                    "INSERT INTO words (word, count, first_at, last_at, forms, dicts) VALUES (?, 1, ?, ?, ?, ?)",
-                    (word, now, now, json.dumps(forms, ensure_ascii=False), json.dumps(dict_ids)))
-                return
-            forms = _loads(row[0], [])
-            if form and form != word and form not in forms:
-                forms.append(form)
-            dicts = _loads(row[1], [])
-            dicts += [d for d in dict_ids if d not in dicts]
-            db.execute("UPDATE words SET count=count+1, last_at=?, forms=?, dicts=? WHERE word=?",
-                       (now, json.dumps(forms[-10:], ensure_ascii=False), json.dumps(dicts), word))
+            for word, form, dict_ids in records:
+                word = word.strip()
+                if word:
+                    self._record(db, now, word, form, dict_ids)
+
+    @staticmethod
+    def _record(db, now, word, form, dict_ids):
+        row = db.execute("SELECT forms, dicts FROM words WHERE word=?", (word,)).fetchone()
+        if row is None:
+            forms = [form] if form and form != word else []
+            db.execute(
+                "INSERT INTO words (word, count, first_at, last_at, forms, dicts) VALUES (?, 1, ?, ?, ?, ?)",
+                (word, now, now, json.dumps(forms, ensure_ascii=False), json.dumps(dict_ids)))
+            return
+        forms = _loads(row[0], [])
+        if form and form != word and form not in forms:
+            forms.append(form)
+        dicts = _loads(row[1], [])
+        dicts += [d for d in dict_ids if d not in dicts]
+        db.execute("UPDATE words SET count=count+1, last_at=?, forms=?, dicts=? WHERE word=?",
+                   (now, json.dumps(forms[-10:], ensure_ascii=False), json.dumps(dicts), word))
 
     _ORDERS = {
         "recent": "last_at DESC",

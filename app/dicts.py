@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import threading
+import weakref
 from urllib.parse import quote
 
 from .mdict import MDictFile
@@ -158,7 +159,7 @@ class Dictionary:
         if not p or ".." in p.split("/"):
             return None
         full = self.loose.get(p.lower())
-        if full and os.path.isfile(full):
+        if full and os.path.isfile(full) and not os.path.islink(full):
             with open(full, "rb") as f:
                 return f.read()
         for m in self.mdds:
@@ -215,7 +216,9 @@ class Registry:
         self.dict_dir = dict_dir
         self.index_dir = index_dir
         self.dicts: dict[str, Dictionary] = {}  # replaced atomically, never mutated in place
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
+        self._closed = False
+        self._retired: weakref.WeakSet[Dictionary] = weakref.WeakSet()
         self._loading = False
         self._rescan = False
 
@@ -241,48 +244,79 @@ class Registry:
                 found.append(Dictionary(self.dict_dir, p, self.index_dir, name))
         return found
 
-    def load(self) -> None:
-        """(Re)scan the dictionary folder.  Dictionaries that are already open are kept."""
+    def _reserve(self) -> bool:
         with self._lock:
+            if self._closed:
+                return False
             if self._loading:
-                self._rescan = True  # a scan is running: run once more when it finishes
-                return
+                self._rescan = True
+                return False
             self._loading = True
-        try:
-            while True:
-                self._rescan = False
-                self._load_once()
-                if not self._rescan:
-                    break
-        finally:
-            self._loading = False
+            return True
 
-    def _load_once(self) -> None:
-        found = self.discover()
-        new = {}
-        for d in found:
-            old = self.dicts.get(d.id)
-            new[d.id] = old if old is not None and old.ready else d
-        removed = [old for did, old in self.dicts.items() if did not in new]
-        self.dicts = new
-        for old in removed:
-            old.close()
-        for d in new.values():
-            if d.status in ("pending", "indexing"):
-                log.info("opening %s", d.rel)
-                d.open()
-                log.info("  -> %s (%s entries)", d.status, d.mdx.num_entries)
+    def load(self) -> None:
+        if self._reserve():
+            self._scan()
 
     def load_async(self) -> None:
-        threading.Thread(target=self.load, name="dict-loader", daemon=True).start()
+        # Reserve synchronously so the first status poll cannot miss the scan.
+        if self._reserve():
+            try:
+                threading.Thread(target=self._scan, name="dict-loader", daemon=True).start()
+            except RuntimeError:
+                with self._lock:
+                    self._loading = False
+                    self._lock.notify_all()
+                raise
+
+    def _scan(self) -> None:
+        while True:
+            try:
+                self._load_once()
+            except Exception:
+                log.exception("dictionary scan failed")
+            with self._lock:
+                if self._rescan and not self._closed:
+                    self._rescan = False
+                    continue
+                self._loading = False
+                self._lock.notify_all()
+                return
+
+    def _load_once(self) -> None:
+        previous = self.dicts
+        candidates = self.discover()
+        # Publish pending entries on first start. During rescans keep serving the old generation.
+        if not previous:
+            self.dicts = {d.id: d for d in candidates}
+        new = {}
+        for candidate in candidates:
+            candidate.open()  # unchanged files reuse their versioned SQLite indexes
+            old = previous.get(candidate.id)
+            if not candidate.ready and old and old.ready:
+                old.error = candidate.error
+                new[old.id] = old
+            else:
+                new[candidate.id] = candidate
+        self.dicts = new
+        for did, old in previous.items():
+            if new.get(did) is not old:
+                self._retired.add(old)
+                # A lookup holds its Dictionary until rendering completes. Do not close under it.
+                for file in (old.mdx, *old.mdds):
+                    weakref.finalize(old, file.close)
 
     @property
     def loading(self) -> bool:
-        return self._loading
+        with self._lock:
+            return self._loading
 
     def get(self, did: str) -> Dictionary | None:
         return self.dicts.get(did)
 
     def close(self) -> None:
-        for d in list(self.dicts.values()):
+        with self._lock:
+            self._closed = True
+            self._lock.wait_for(lambda: not self._loading)
+        for d in [*self.dicts.values(), *self._retired]:
             d.close()

@@ -20,7 +20,7 @@ def lookup(svc: Svc, q: str = Query(max_length=1000), group: int | None = None, 
         raise ApiError(400, "empty_query")
     settings = svc.store.settings()
     selected = svc.catalog.select(group, dicts)
-    r = lk.resolve(q, selected, svc.catalog.ready(), settings["prefer_lemma"])
+    r = lk.resolve(q, selected, settings["prefer_lemma"])
     if r.results and record and settings["record_history"]:
         svc.store.record(r.headword, r.redirected_from, [d.id for d, _ in r.results])
     hit = {d.id for d, _ in r.results}

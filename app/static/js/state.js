@@ -39,13 +39,25 @@ export async function reloadGroups() {
   emit('groups', state.groups);
 }
 
-export async function saveSettings(patch, quiet = false) {
+let settingsQueue = Promise.resolve(true);
+
+// Each reply contains a full snapshot. Keep submissions and replies in the same order.
+export function saveSettings(patch, quiet = false) {
+  settingsQueue = settingsQueue.then(() => persistSettings(patch, quiet));
+  return settingsQueue;
+}
+
+export const settingsSaved = () => settingsQueue;
+
+async function persistSettings(patch, quiet) {
   try {
     state.settings = await api('/api/settings', { method: 'PUT', json: patch });
     emit('settings', state.settings);
     if (!quiet) toast(t('toast.saved'));
+    return true;
   } catch (e) {
     toast(t('toast.saveFailed', { msg: e.message }), true);
+    return false;
   }
 }
 
@@ -63,6 +75,7 @@ export async function saveDictOrder() {
 }
 
 export function setGroup(id, notify = true) {
+  if (id === state.group) return;
   state.group = id;
   LS.set('group', id);
   if (notify) emit('group-changed', id);

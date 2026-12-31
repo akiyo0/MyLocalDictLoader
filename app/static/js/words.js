@@ -60,6 +60,8 @@ function updateSelection() {
   $('#selInfo').textContent = n ? t('words.selected', { n }) : t('words.total', { n: wb.total });
   $('#btnPreview').disabled = !n;
   const all = $('#checkAll');
+  all.title = t('words.selectLoaded', { n: wb.items.length, total: wb.total });
+  all.setAttribute('aria-label', all.title);
   all.checked = n > 0 && wb.items.every((i) => wb.selected.has(i.word));
   all.indeterminate = n > 0 && !all.checked;
 }
@@ -73,7 +75,7 @@ async function runAction(act) {
     } else if (act === 'mark' || act === 'unmark') {
       await api('/api/words/anki', { json: { words, done: act === 'mark' } });
       toast(t(act === 'mark' ? 'words.marked' : 'words.unmarked'));
-      load(true);
+      emit('words-changed');
     } else if (act === 'delete') {
       if (!confirm(t('words.confirmDelete', { n: words.length }))) return;
       await api('/api/words/delete', { json: { words } });
@@ -113,12 +115,23 @@ export function setup() {
   $('#btnPreview').addEventListener('click', () => openPreview([...wb.selected]));
 
   const menu = $('#moreMenu');
-  $('#btnMore').addEventListener('click', (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; });
-  document.addEventListener('click', () => { menu.hidden = true; });
+  function showMenu(show) {
+    menu.hidden = !show;
+    $('#btnMore').setAttribute('aria-expanded', String(show));
+    if (show) {
+      menu.style.right = '0';
+      if (menu.getBoundingClientRect().left < 8) menu.style.right = 'auto';
+    }
+  }
+  $('#btnMore').addEventListener('click', (e) => { e.stopPropagation(); showMenu(menu.hidden); });
+  document.addEventListener('click', () => showMenu(false));
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !menu.hidden) { showMenu(false); $('#btnMore').focus(); }
+  });
   menu.addEventListener('click', (e) => {
     const act = e.target.dataset.act;
     if (!act) return;
-    menu.hidden = true;
+    showMenu(false);
     runAction(act);
   });
   on('words-changed', () => { if (state.view === 'words') load(true); });

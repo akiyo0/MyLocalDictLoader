@@ -17,6 +17,7 @@ MAX_TEXT = 2000
 
 
 class TextBody(BaseModel):
+    group: int | None = Field(default=None, ge=0)
     text: str = Field(max_length=MAX_TEXT * 2)
 
 
@@ -46,7 +47,7 @@ def _run_llm(svc, text: str, tokens: list[dict], lang: str) -> dict:
 @router.post("/api/bang")
 def bang(body: TextBody, svc: Svc):
     t0 = time.perf_counter()
-    res = bigbang.analyze(_text(body), svc.catalog.ready())
+    res = bigbang.analyze(_text(body), svc.catalog.ready(body.group))
     _mark_seen(svc, res["units"])
     res["ms"] = round((time.perf_counter() - t0) * 1000, 1)
     return res
@@ -55,7 +56,7 @@ def bang(body: TextBody, svc: Svc):
 @router.post("/api/bang/ai")
 def bang_ai(body: TextBody, svc: Svc, lang: Lang):
     text = _text(body)
-    ds = svc.catalog.ready()
+    ds = svc.catalog.ready(body.group)
     tokens = bigbang.tokenize(text, ds)
     out = _run_llm(svc, text, tokens, lang)
     units = bigbang.units_from_llm(tokens, out["units"], ds)

@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN" class="booting">
+<html lang="zh-CN" class="booting" data-theme="neutral">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MyDict</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232f5d62'/><text x='16' y='23' font-size='19' font-family='Georgia,serif' font-weight='700' text-anchor='middle' fill='white'>D</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23545454'/><text x='16' y='23' font-size='19' font-family='Georgia,serif' font-weight='700' text-anchor='middle' fill='white'>D</text></svg>">
 <link rel="stylesheet" href="/static/style.css">
 <script>
   // apply per-browser preferences before first paint (no flash of the wrong theme / font)
@@ -12,7 +12,8 @@
     var r = document.documentElement;
     try {
       var p = JSON.parse(localStorage.getItem('mydict.prefs') || '{}');
-      if (p.theme === 'light' || p.theme === 'dark') r.dataset.theme = p.theme;
+      if (p.theme === 'auto') delete r.dataset.theme;
+      else if (typeof p.theme === 'string') r.dataset.theme = p.theme;
       if (p.fontUrl) {
         var s = document.createElement('style');
         s.id = 'userFontFace';
@@ -31,7 +32,7 @@
 <header class="topbar">
   <a class="brand" href="#/" data-i18n-title="nav.home">My<b>Dict</b></a>
   <form class="search" id="searchForm" autocomplete="off" role="search">
-    <input id="q" type="search" data-i18n-ph="search.placeholder" spellcheck="false" autocapitalize="off" autocomplete="off">
+    <input id="q" type="search" role="combobox" aria-controls="suggest" aria-autocomplete="list" aria-expanded="false" data-i18n-title="search.placeholder" data-i18n-ph="search.placeholder" spellcheck="false" autocapitalize="off" autocomplete="off">
     <kbd class="kbd-hint" data-i18n-title="search.slashHint">/</kbd>
     <ul id="suggest" class="suggest" role="listbox" hidden></ul>
     <button type="submit" class="btn primary" data-i18n="search.button"></button>
@@ -102,7 +103,7 @@
       <span id="selInfo" class="muted"></span>
       <button class="btn primary" id="btnPreview" disabled data-i18n="words.preview"></button>
       <div class="more">
-        <button class="btn" id="btnMore" aria-haspopup="true" data-i18n="words.more"></button>
+        <button class="btn" id="btnMore" aria-expanded="false" aria-controls="moreMenu" data-i18n="words.more"></button>
         <div class="menu" id="moreMenu" hidden>
           <button data-act="export" data-i18n="words.aExport"></button>
           <button data-act="mark" data-i18n="words.aMark"></button>
@@ -136,9 +137,14 @@
         <label class="row"><span data-i18n="ui.lang"></span> <select id="apLang" class="input"></select></label>
         <label class="row"><span data-i18n="ui.theme"></span>
           <select id="apTheme" class="input">
+            <option value="neutral" selected data-i18n="ui.themeNeutral"></option>
             <option value="auto" data-i18n="ui.themeAuto"></option>
             <option value="light" data-i18n="ui.themeLight"></option>
             <option value="dark" data-i18n="ui.themeDark"></option>
+            <option value="paper" data-i18n="ui.themePaper"></option>
+            <option value="forest" data-i18n="ui.themeForest"></option>
+            <option value="ocean" data-i18n="ui.themeOcean"></option>
+            <option value="violet" data-i18n="ui.themeViolet"></option>
           </select>
         </label>
         <div class="row">

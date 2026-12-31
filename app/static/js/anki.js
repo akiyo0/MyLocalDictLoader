@@ -1,6 +1,6 @@
 // Anki: AnkiConnect client, card preview dialog, sending notes and the text-file export.
 import { emit } from './bus.js';
-import { playUrl } from './entry.js';
+import { playUrl, stopPlayback } from './audio.js';
 import { t } from './i18n.js';
 import { entryUserCss } from './prefs.js';
 import { saveSettings, state } from './state.js';
@@ -70,7 +70,14 @@ async function fetchCards(words, opts) {
 }
 
 export async function exportText(words, opts = cardOptions()) {
+  if (words.length > 2000) throw new Error(t('anki.exportLimit'));
   const r = await api('/api/anki/export', { json: { words, ...opts }, raw: true, timeout: 120000 });
+  const skipped = Number(r.headers.get('X-Skipped-Words'));
+  if (skipped) {
+    const msg = t('anki.exportSkipped', { n: words.length - skipped, skipped });
+    if (skipped === words.length) { alert(msg); return; }
+    if (!confirm(msg)) return;
+  }
   await downloadResponse(r, 'mydict-anki.txt');
   toast(t('anki.exported'));
 }
@@ -91,7 +98,7 @@ export function openPreview(words) {
   sel.innerHTML = `<option value="auto">${esc(t('anki.backAuto'))}</option>`
     + state.dicts.filter((d) => d.enabled && d.status === 'ready')
       .map((d) => `<option value="${esc(d.id)}">${esc(d.name)}${d.audio_only ? esc(t('anki.audioDictSuffix')) : ''}</option>`).join('');
-  sel.value = state.dicts.some((d) => d.id === a.back_dict) ? a.back_dict : 'auto';
+  sel.value = [...sel.options].some((opt) => opt.value === a.back_dict) ? a.back_dict : 'auto';
   $('#pvCss').checked = !!a.include_css;
   $('#pvAudio').checked = !!a.include_audio && ff;
   $('#pvAudio').disabled = !ff;
@@ -184,7 +191,7 @@ async function send() {
       if (!c.back) { skipped.push(c.word); setResult(c.word, 'dup', t('anki.resSkipped')); continue; }
       const note = {
         deckName: deck, modelName: m.model,
-        fields: { [m.front]: c.front, [m.back]: c.back },
+        fields: { [m.front]: esc(c.front), [m.back]: c.back },
         tags, options: { allowDuplicate: false, duplicateScope: 'deck' },
       };
       if (withAudio && c.audio) note.audio = [{ url: location.origin + c.audio.url, filename: c.audio.filename, fields: [m.front] }];
@@ -221,6 +228,7 @@ async function send() {
 
 export function setup() {
   const dlg = $('#previewDlg');
+  dlg.addEventListener('close', stopPlayback);
   dlg.querySelector('[data-close]').onclick = () => dlg.close();
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   $('#pvDict').addEventListener('change', () => { saveSettings({ anki: { back_dict: $('#pvDict').value } }, true); loadPreview(); });

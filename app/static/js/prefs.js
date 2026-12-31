@@ -3,7 +3,9 @@
 import { emit } from './bus.js';
 import { $$, api, isDark, LS } from './util.js';
 
-const DEFAULTS = { theme: 'auto', font: '', fontUrl: '', size: 0, dictFont: false, selPopup: true };
+const themeOptions = [...document.querySelectorAll('#apTheme option')];
+const defaultTheme = themeOptions.find(option => option.defaultSelected).value;
+const DEFAULTS = { theme: defaultTheme, font: '', fontUrl: '', size: 0, dictFont: false, selPopup: true };
 export const UI_FAMILY = 'MyDictUI';
 
 function load() {
@@ -14,6 +16,9 @@ function load() {
     if (old.size) p.size = old.size;
     p.dictFont = !!old.dictFont;
     LS.remove('appearance');
+  }
+  if (!themeOptions.some(option => option.value === p.theme)) {
+    p.theme = DEFAULTS.theme;
   }
   return p;
 }
@@ -51,7 +56,7 @@ export function entryUserCss() {
 
 export function applyPrefs() {
   const root = document.documentElement;
-  if (prefs.theme === 'light' || prefs.theme === 'dark') root.dataset.theme = prefs.theme;
+  if (prefs.theme !== 'auto') root.dataset.theme = prefs.theme;
   else delete root.dataset.theme;
 
   let face = document.getElementById('userFontFace');

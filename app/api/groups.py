@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
+
+from fastapi import APIRouter, Path
 from pydantic import BaseModel, Field
 
 from ..i18n import ApiError
 from .deps import Svc
 
 router = APIRouter()
+GroupId = Annotated[int, Path(gt=0)]
 
 
 class GroupBody(BaseModel):
@@ -32,13 +35,14 @@ def create_group(body: GroupBody, svc: Svc):
 
 
 @router.put("/api/groups/{gid}")
-def update_group(gid: int, body: GroupBody, svc: Svc):
-    svc.store.save_group(gid, _name(body), body.dicts)
+def update_group(gid: GroupId, body: GroupBody, svc: Svc):
+    if svc.store.save_group(gid, _name(body), body.dicts) is None:
+        raise ApiError(404, "group_not_found")
     return {"id": gid}
 
 
 @router.delete("/api/groups/{gid}")
-def delete_group(gid: int, svc: Svc):
+def delete_group(gid: GroupId, svc: Svc):
     svc.store.delete_group(gid)
     return {"ok": True}
 
